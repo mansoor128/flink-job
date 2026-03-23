@@ -1,0 +1,99 @@
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: loyalty
+  namespace: customerxp
+spec:
+  image: 149536475649.dkr.ecr.us-east-2.amazonaws.com/jeeny-flink:flink-custom
+  imagePullPolicy: Always
+  flinkVersion: v1_20
+  serviceAccount: flink-service-account-customerxp
+
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "3"
+    web.cancel.enable: "false"
+    web.submit.enable: "false"
+    kubernetes.rest-service.exposed.type: NodePort
+    kubernetes.container.security-context.read-only-root-filesystem: "false"
+    high-availability.type: kubernetes
+    high-availability.storageDir: s3://squads-env-bucket/customerxp/flink/loyalty
+    kubernetes.jobmanager.exit-on-job-finished: "false"
+    kubernetes.jobmanager.exit-on-fatal-error: "false"
+    execution.shutdown-on-application-finish: "false"
+    state.backend: rocksdb
+    state.checkpoints.dir: s3://squads-env-bucket/customerxp/flink/loyalty/checkpoints/
+    execution.checkpointing.savepoint-dir: s3://squads-env-bucket/customerxp/flink/loyalty/savepoints/
+    execution.checkpointing.interval: 180s
+    execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+    restart-strategy: fixed-delay
+    restart-strategy.fixed-delay.delay: 60s
+    restart-strategy.fixed-delay.attempts: "99999"
+    kubernetes.jobmanager.liveness-probe.initial-delay: 120s
+    env.java.opts.all: >-
+      --add-opens java.base/java.util=ALL-UNNAMED
+      --add-opens java.base/java.lang=ALL-UNNAMED
+      --add-opens java.base/java.lang.reflect=ALL-UNNAMED
+
+  podTemplate:
+    spec:
+      containers:
+      - name: flink-main-container
+        env:
+        - name: FLINK_TEMP_DIR
+          value: /tmp/flink
+        - name: loyalty_mongodb_host
+          value: "mongodbfeedback10.squad.internal.jeeny.me:27017,mongodbfeedback20.squad.internal.jeeny.me:27017,mongodbfeedback30.squad.internal.jeeny.me:27017"
+        - name: loyalty_mongodb_database
+          value: "loyalty_program-customerxp"
+        - name: loyalty_mongodb_username
+          value: "fistox"
+        - name: loyalty_mongodb_password
+          valueFrom:
+            secretKeyRef:
+              name: loyalty-secrets
+              key: loyalty_mongodb_password
+        - name: kafka_broker
+          value: "kafka-01.squad.internal.jeeny.me:9092,kafka-02.squad.internal.jeeny.me:9092"
+        - name: ride_finish_event_topic
+          value: "ride-event-ride-processed-customerxp"
+        - name: tier_configuration_topic
+          value: "tier-configuration-customerxp"
+        - name: loyalty_status_topic
+          value: "driver-loyalty-status-customerxp"
+        - name: loyalty_notification_topic
+          value: "loyalty-notification-configuration-customerxp"
+        - name: app_env
+          value: "UAT"
+        - name: aws_region
+          value: "us-east-2"
+        - name: loyalty_queue_url
+          value: "https://sqs.us-east-2.amazonaws.com/149536475649/driver_loyalty_queue-customerxp"
+        - name: rocksdb_checkpoint_interval
+          value: "5"
+        - name: NEW_RELIC_APP_NAME
+          value: "loyalty-customerxp.squad.jeeny.me"
+        - name: NEW_RELIC_ENABLED
+          value: "true"
+        - name: NEW_RELIC_LICENSE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: loyalty-secrets
+              key: NEW_RELIC_LICENSE_KEY
+        - name: JAVA_TOOL_OPTIONS
+          value: "-javaagent:/opt/flink/newrelic/newrelic.jar"
+
+  jobManager:
+    replicas: 1
+    resource:
+      cpu: 0.6
+      memory: "1200m"
+
+  taskManager:
+    resource:
+      cpu: 0.6
+      memory: "1400m"
+
+  job:
+    jarURI: s3://squads-env-bucket/customerxp/flink/flink-jars/loyalty/loyalty-0.0.1-SNAPSHOT.jar
+    parallelism: 4
+    upgradeMode: last-state
